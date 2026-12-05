@@ -2,7 +2,8 @@ import {
   absent, conflict, digest, EdgeError, errorBody, identifier, integer,
 } from '../wire/values.js';
 import {
-  decodeBatch, decodeFrame, decodeMaintenance, decodeNote, decodePair, decodePoll, decodeStart,
+  decodeBatch, decodeChoice, decodeFrame, decodeHandover, decodeMaintenance, decodeNote,
+  decodeOverride, decodePair, decodePoll, decodeStart,
 } from '../wire/protocol.js';
 import { acceptFrame, deviceView, pairDevice, requireBinding, zoneSignals } from '../floor/devices.js';
 import { displayReadiness } from '../floor/interlocks.js';
@@ -11,6 +12,9 @@ import { handoffReport, readWindow } from '../floor/handoff.js';
 import {
   getSession, loadFloor, reconcile, requestStop, saveFloor, sessionView, start,
 } from '../floor/sessions.js';
+import {
+  abortHandover, beginHandover, commitHandover, overrideHandover, requestChoice,
+} from '../floor/transfer.js';
 import { acknowledge, deliver } from '../control/outbox.js';
 
 function requireRole(principal, roles) {
@@ -42,8 +46,13 @@ function zoneResult(tx, zone, now) {
     ...displayReadiness(tx, zone, state, now),
     maintenance: state.maintenance,
     incident: state.incident,
-    currentSession: state.current ? sessionView(tx, getSession(tx, state.current)) : null,
-    lastSession: state.lastSession ? sessionView(tx, getSession(tx, state.lastSession)) : null,
+    currentSession: state.current ? sessionView(tx, getSession(tx, state.current), zone, now) : null,
+    lastSession: state.lastSession ? sessionView(tx, getSession(tx, state.lastSession), zone, now) : null,
+    controllers: zoneSignals(tx, zone, now,
+      state.current ? getSession(tx, state.current).output?.deviceId ?? null : null).controllers
+      .map(signal => ({
+        id: signal.id, generation: signal.generation, status: signal.status, sample: signal.sample,
+      })),
   };
 }
 
@@ -56,6 +65,29 @@ function requireDevice(principal, id) {
 
 const STAFF = ['operator', 'supervisor', 'observer'];
 const HANDLERS = ['operator', 'supervisor'];
+
+// 指令按控制器身份分流：当前场次指令指向哪台设备，就只有那台能取到。
+// 交接中的备机从 handover 槽位取 prepare/resume，退役控制器什么也取不到。
+function commandForController(tx, session, deviceId) {
+  const current = session.commandId ? tx.get('command', session.commandId) : null;
+  if (current && current.device === deviceId && current.resolvedAt === null) {
+    return current.id;
+  }
+  const handover = session.handover;
+  if (handover) {
+    for (const key of ['prepareCommandId', 'resumeCommandId', 'releaseCommandId']) {
+      const id = handover[key];
+      if (!id) {
+        continue;
+      }
+      const command = tx.get('command', id);
+      if (command.device === deviceId && command.resolvedAt === null) {
+        return id;
+      }
+    }
+  }
+  return null;
+}
 
 export class ExhibitEdge {
   constructor(layout, store, clock = Date.now) {
@@ -91,8 +123,16 @@ export class ExhibitEdge {
     const input = decodePair(body);
     return this.operatorAction(principal, ['supervisor'], 'pair', id, key, input,
       (tx, now) => this.editZone(tx, zone, now, state => {
-        if (state.current && device.role === 'controller') {
-          conflict('controller_in_use', 'Resolve the current session before replacing its controller');
+        if (device.role === 'controller' && state.current) {
+          const session = getSession(tx, state.current);
+          const handover = session.handover;
+          const inTransfer = handover &&
+            ['preparing', 'releasing', 'awaiting_release'].includes(handover.phase);
+          if (session.output?.deviceId === id && !inTransfer) {
+            conflict('controller_in_use', 'Resolve the current session before replacing its output controller');
+          }
+          // 交接窗口内允许主管为旧机配对换代：旧绑定即刻失效，
+          // 交接状态机以 binding_replaced 作为可确认的让出依据。
         }
         pairDevice(tx, device, input, now, principal.id);
         reconcile(tx, zone, state, now);
@@ -153,7 +193,8 @@ export class ExhibitEdge {
           return { command: null, now };
         }
         const session = getSession(tx, state.current);
-        return deliver(tx, zone, session, device, binding, now);
+        const explicit = commandForController(tx, session, id);
+        return deliver(tx, zone, session, device, binding, now, explicit);
       });
     });
   }
@@ -172,6 +213,57 @@ export class ExhibitEdge {
       const zone = getZone(this.layout, session.zone);
       return this.editZone(tx, zone, now, state =>
         requestStop(tx, zone, state, getSession(tx, id), now, input, principal.id));
+    });
+  }
+
+  handover(principal, id, key, body) {
+    const input = decodeHandover(body);
+    return this.operatorAction(principal, ['supervisor'], 'handover', id, key, input, (tx, now) => {
+      const session = getSession(tx, id);
+      const zone = getZone(this.layout, session.zone);
+      return this.editZone(tx, zone, now, state =>
+        beginHandover(tx, zone, state, getSession(tx, id), input, principal.id, now));
+    });
+  }
+
+  commitHandover(principal, id, key) {
+    return this.operatorAction(principal, ['supervisor'], 'handover_commit', id, key, {}, (tx, now) => {
+      const session = getSession(tx, id);
+      const zone = getZone(this.layout, session.zone);
+      return this.editZone(tx, zone, now, state =>
+        commitHandover(tx, zone, state, getSession(tx, id), now));
+    });
+  }
+
+  forceTakeover(principal, id, key, body) {
+    const input = decodeOverride(body);
+    return this.operatorAction(principal, ['supervisor'], 'handover_override', id, key, input,
+      (tx, now) => {
+        const session = getSession(tx, id);
+        const zone = getZone(this.layout, session.zone);
+        return this.editZone(tx, zone, now, state =>
+          overrideHandover(tx, zone, state, getSession(tx, id), input, principal.id, now));
+      });
+  }
+
+  cancelHandover(principal, id, key, body) {
+    const input = decodeNote(body, 'abort');
+    return this.operatorAction(principal, ['supervisor'], 'handover_abort', id, key, input,
+      (tx, now) => {
+        const session = getSession(tx, id);
+        const zone = getZone(this.layout, session.zone);
+        return this.editZone(tx, zone, now, state =>
+          abortHandover(tx, zone, getSession(tx, id), now, input.reason, principal.id));
+      });
+  }
+
+  choose(principal, id, key, body) {
+    const input = decodeChoice(body);
+    return this.operatorAction(principal, HANDLERS, 'branch_choice', id, key, input, (tx, now) => {
+      const session = getSession(tx, id);
+      const zone = getZone(this.layout, session.zone);
+      return this.editZone(tx, zone, now, state =>
+        requestChoice(tx, zone, state, getSession(tx, id), input, principal.id, now));
     });
   }
 
@@ -235,7 +327,12 @@ export class ExhibitEdge {
 
   session(principal, id) {
     requireRole(principal, STAFF);
-    return this.store.read(tx => sessionView(tx, getSession(tx, id)));
+    return this.store.read(tx => {
+      const now = this.time(tx);
+      const session = getSession(tx, id);
+      const zone = getZone(this.layout, session.zone);
+      return sessionView(tx, session, zone, now);
+    });
   }
 
   events(principal, filter) {

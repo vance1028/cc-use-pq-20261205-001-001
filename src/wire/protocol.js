@@ -18,13 +18,20 @@ function observation(value, role) {
       requiredKeys(value, ['count'], [], 'frame.data');
       return { count: integer(value.count, 'frame.data.count', 0, 1_000) };
     case 'controller': {
-      requiredKeys(value, ['mode', 'commandId'], [], 'frame.data');
-      const mode = oneOf(value.mode, 'frame.data.mode', ['idle', 'running', 'fault']);
+      requiredKeys(value, ['mode', 'commandId'], ['positionMs', 'branch'], 'frame.data');
+      const mode = oneOf(value.mode, 'frame.data.mode', ['idle', 'running', 'paused', 'fault']);
       const commandId = value.commandId === null ? null : identifier(value.commandId, 'frame.data.commandId');
-      if (mode === 'running' && commandId === null) {
-        invalid('frame.data.commandId', 'running mode requires command identity');
+      if ((mode === 'running' || mode === 'paused') && commandId === null) {
+        invalid('frame.data.commandId', 'running or paused mode requires command identity');
       }
-      return { mode, commandId };
+      const result = { mode, commandId };
+      if (Object.hasOwn(value, 'positionMs')) {
+        result.positionMs = integer(value.positionMs, 'frame.data.positionMs', 0, 7_200_000);
+      }
+      if (Object.hasOwn(value, 'branch')) {
+        result.branch = value.branch === null ? null : identifier(value.branch, 'frame.data.branch');
+      }
+      return result;
     }
     default:
       invalid('frame.data', 'device role has no observation format');
@@ -90,6 +97,27 @@ export function decodeStart(value) {
 export function decodeNote(value, path) {
   requiredKeys(value, ['reason'], [], path);
   return { reason: label(value.reason, `${path}.reason`) };
+}
+
+export function decodeHandover(value) {
+  requiredKeys(value, ['target'], ['reason'], 'handover');
+  return {
+    target: identifier(value.target, 'handover.target'),
+    reason: Object.hasOwn(value, 'reason') ? label(value.reason, 'handover.reason') : null,
+  };
+}
+
+export function decodeOverride(value) {
+  requiredKeys(value, ['reason'], [], 'override');
+  return { reason: label(value.reason, 'override.reason') };
+}
+
+export function decodeChoice(value) {
+  requiredKeys(value, ['branch'], ['reason'], 'choice');
+  return {
+    branch: identifier(value.branch, 'choice.branch'),
+    reason: Object.hasOwn(value, 'reason') ? label(value.reason, 'choice.reason') : null,
+  };
 }
 
 export function decodeMaintenance(value) {

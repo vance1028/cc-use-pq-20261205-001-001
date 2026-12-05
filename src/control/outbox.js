@@ -2,15 +2,17 @@ import { conflict } from '../wire/values.js';
 
 const AVAILABLE = new Set(['queued', 'delivered']);
 const ACKNOWLEDGED = new Set(['applied', 'rejected']);
+const HANDOVER_ACTIONS = new Set(['prepare', 'release', 'resume', 'branch']);
 
-export function createCommand(tx, zone, operation, action, signal, state, now) {
+export function createCommand(tx, zone, operation, action, signal, state, now, payload = {}) {
   const ordinal = state.commandCounter + 1;
   const id = `cmd-${tx.record('command_created', now, {
     zone: zone.id, session: operation.id, device: signal.id,
     action, ordinal, generation: signal.generation,
   })}`;
   state.commandCounter = ordinal;
-  const deadlineMs = action === 'start' ? zone.startTimeoutMs : zone.stopTimeoutMs;
+  const deadlineMs = action === 'start' ? zone.startTimeoutMs :
+    action === 'stop' ? zone.stopTimeoutMs : zone.handoverTimeoutMs;
   const command = {
     id,
     zone: zone.id,
@@ -32,6 +34,8 @@ export function createCommand(tx, zone, operation, action, signal, state, now) {
   if (action === 'start') {
     command.program = operation.program;
     command.durationMs = operation.durationMs;
+  } else if (HANDOVER_ACTIONS.has(action)) {
+    Object.assign(command, payload);
   }
   tx.put('command', id, command);
   return command;
@@ -57,8 +61,14 @@ export function expireCommand(tx, command, now, reason) {
   });
 }
 
-export function deliver(tx, zone, operation, device, binding, now) {
-  const command = loadCommand(tx, operation);
+export function deliver(tx, zone, operation, device, binding, now, explicitCommandId = null) {
+  const command = explicitCommandId
+    ? tx.get('command', explicitCommandId)
+    : loadCommand(tx, operation);
+  return deliverRecord(tx, zone, command, device, binding, now);
+}
+
+function deliverRecord(tx, zone, command, device, binding, now) {
   if (!command || command.device !== device.id || command.generation !== binding.generation ||
       !AVAILABLE.has(command.status) || command.resolvedAt !== null || now >= command.expiresAt ||
       now < command.nextDeliveryAt) {
@@ -78,9 +88,10 @@ export function deliver(tx, zone, operation, device, binding, now) {
     ordinal: command.ordinal, action: command.action, expiresAt: command.expiresAt,
     attempt: command.attempt,
   };
-  if (command.action === 'start') {
-    result.program = command.program;
-    result.durationMs = command.durationMs;
+  for (const key of ['program', 'durationMs', 'positionMs', 'branch', 'remainingMs', 'snapshot']) {
+    if (Object.hasOwn(command, key)) {
+      result[key] = command[key];
+    }
   }
   return { command: result, now };
 }

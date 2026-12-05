@@ -83,18 +83,34 @@ export function acceptFrame(tx, device, frame, now, layout) {
   return { usable, stream };
 }
 
-export function zoneSignals(tx, zone, now) {
-  return Object.fromEntries(zone.devices.map(device => {
+export function zoneSignals(tx, zone, now, outputDeviceId = null) {
+  const signals = {};
+  const controllers = [];
+  for (const device of zone.devices) {
     const stream = physicalStream(tx, device.id);
     const sample = stream.sample;
-    return [device.role, {
+    const signal = {
       id: device.id,
+      role: device.role,
       generation: stream.generation,
+      boot: stream.boot,
       sample,
       status: !stream.generation ? 'unpaired' : !sample ? 'awaiting_sample' :
         now - sample.at >= zone.freshMs ? 'stale' : 'fresh',
-    }];
-  }));
+    };
+    if (device.role === 'controller') {
+      controllers.push(signal);
+    } else {
+      signals[device.role] = signal;
+    }
+  }
+  signals.controllers = controllers;
+  signals.controller = controllers.find(signal => signal.id === outputDeviceId) ?? controllers[0] ?? null;
+  return signals;
+}
+
+export function controllerSignals(tx, zone, now) {
+  return zoneSignals(tx, zone, now).controllers;
 }
 
 export function deviceView(tx, layout, id, now) {

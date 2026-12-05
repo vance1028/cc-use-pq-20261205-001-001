@@ -16,14 +16,30 @@ function deviceEntry(device, path) {
 function zoneEntry(zone, index) {
   const path = `config.zones[${index}]`;
   requiredKeys(zone, [
-    'id', 'name', 'capacity', 'freshMs', 'startTimeoutMs', 'stopTimeoutMs', 'retryMs',
-    'maxRunMs', 'requiresEmptyMaintenanceRelease', 'devices',
+    'id', 'name', 'capacity', 'freshMs', 'startTimeoutMs', 'stopTimeoutMs', 'handoverTimeoutMs',
+    'retryMs', 'maxRunMs', 'requiresEmptyMaintenanceRelease', 'devices',
   ], [], path);
-  const devices = list(zone.devices, `${path}.devices`, ROLES.length, ROLES.length)
+  const devices = list(zone.devices, `${path}.devices`, ROLES.length, 8)
     .map((device, i) => deviceEntry(device, `${path}.devices[${i}]`));
-  uniqueIndex(devices, 'role', `${path}.devices`);
+  const controllers = devices.filter(device => device.role === 'controller');
+  if (controllers.length < 1 || controllers.length > 2) {
+    invalid(`${path}.devices`, 'a zone accepts at most two controllers (primary and optional standby)');
+  }
+  for (const role of ROLES.filter(role => role !== 'controller')) {
+    if (devices.filter(device => device.role === role).length !== 1) {
+      invalid(`${path}.devices`, `exactly one ${role} device is required`);
+    }
+  }
+  const seenRoles = new Set();
+  for (const device of devices) {
+    if (device.role !== 'controller' && seenRoles.has(device.role)) {
+      invalid(`${path}.devices`, `duplicate role ${device.role}`);
+    }
+    seenRoles.add(device.role);
+  }
   const startTimeoutMs = integer(zone.startTimeoutMs, `${path}.startTimeoutMs`, 20, 300_000);
   const stopTimeoutMs = integer(zone.stopTimeoutMs, `${path}.stopTimeoutMs`, 20, 300_000);
+  const handoverTimeoutMs = integer(zone.handoverTimeoutMs, `${path}.handoverTimeoutMs`, 20, 300_000);
   return {
     id: identifier(zone.id, `${path}.id`),
     name: label(zone.name, `${path}.name`),
@@ -31,7 +47,9 @@ function zoneEntry(zone, index) {
     freshMs: integer(zone.freshMs, `${path}.freshMs`, 20, 300_000),
     startTimeoutMs,
     stopTimeoutMs,
-    retryMs: integer(zone.retryMs, `${path}.retryMs`, 10, Math.min(startTimeoutMs, stopTimeoutMs) - 1),
+    handoverTimeoutMs,
+    retryMs: integer(zone.retryMs, `${path}.retryMs`, 10,
+      Math.min(startTimeoutMs, stopTimeoutMs, handoverTimeoutMs) - 1),
     maxRunMs: integer(zone.maxRunMs, `${path}.maxRunMs`, 100, 7_200_000),
     requiresEmptyMaintenanceRelease: boolean(zone.requiresEmptyMaintenanceRelease, `${path}.requiresEmptyMaintenanceRelease`),
     devices,

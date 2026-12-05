@@ -50,12 +50,17 @@ export function rig(t, { mutableLayout = layoutData(), disk = false } = {}) {
     return edge.report(device(id), id, report);
   }
   function fresh(zone = 'reef', guests = 2) {
-    for (const suffix of ['panel', 'count', 'door']) {
-      if (!edge.device(supervisor, `${zone}-${suffix}`).generation) {
-        pair(`${zone}-${suffix}`);
+    const zoneLayout = layout.zones.get(zone);
+    for (const device of zoneLayout.devices) {
+      if (!edge.device(supervisor, device.id).generation) {
+        pair(device.id);
       }
     }
-    frame(`${zone}-panel`, { mode: 'idle', commandId: null });
+    for (const device of zoneLayout.devices) {
+      if (device.role === 'controller') {
+        frame(device.id, { mode: 'idle', commandId: null });
+      }
+    }
     frame(`${zone}-count`, { count: guests });
     frame(`${zone}-door`, { closed: true });
   }

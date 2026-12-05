@@ -8,11 +8,20 @@ const code = value => ({ code: value });
 
 test('layout validation prevents ambiguous device identity and duplicate roles', () => {
   const duplicate = layoutData();
-  duplicate.zones[1].devices[1].id = duplicate.zones[0].devices[1].id;
+  duplicate.zones[1].devices[2].id = duplicate.zones[0].devices[2].id;
   assert.throws(() => readLayout(duplicate), /duplicate id reef-count/);
   const role = layoutData();
-  role.zones[0].devices[0].role = 'guard';
-  assert.throws(() => readLayout(role), /duplicate role guard/);
+  role.zones[0].devices[3].role = 'occupancy';
+  assert.throws(() => readLayout(role), /exactly one occupancy/);
+  const duplicateGuard = layoutData();
+  duplicateGuard.zones[0].devices[2].role = 'guard';
+  assert.throws(() => readLayout(duplicateGuard), /exactly one (occupancy|guard)/);
+  const tooManyControllers = layoutData();
+  tooManyControllers.zones[0].devices.push({ id: 'reef-extra', role: 'controller' });
+  assert.throws(() => readLayout(tooManyControllers), /at most two controllers/);
+  const missingGuard = layoutData();
+  missingGuard.zones[0].devices = missingGuard.zones[0].devices.filter(device => device.role !== 'guard');
+  assert.throws(() => readLayout(missingGuard), /exactly one guard/);
   const settings = layoutData();
   settings.zones[0].retryMs = settings.zones[0].startTimeoutMs;
   assert.throws(() => readLayout(settings), /retryMs/);

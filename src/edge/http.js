@@ -119,6 +119,16 @@ const routes = [
   ['POST', /^\/v1\/devices\/([^/]+)\/poll$/, (edge, ctx, id) => edge.poll(ctx.principal, id, ctx.body)],
   ['POST', /^\/v1\/zones\/([^/]+)\/sessions$/, (edge, ctx, id) => edge.begin(ctx.principal, id, ctx.key, ctx.body)],
   ['POST', /^\/v1\/sessions\/([^/]+)\/stop$/, (edge, ctx, id) => edge.end(ctx.principal, id, ctx.key, ctx.body)],
+  ['POST', /^\/v1\/sessions\/([^/]+)\/handover$/, (edge, ctx, id) =>
+    edge.handover(ctx.principal, id, ctx.key, ctx.body)],
+  ['POST', /^\/v1\/sessions\/([^/]+)\/handover\/commit$/, (edge, ctx, id) =>
+    edge.commitHandover(ctx.principal, id, ctx.key)],
+  ['POST', /^\/v1\/sessions\/([^/]+)\/handover\/takeover$/, (edge, ctx, id) =>
+    edge.forceTakeover(ctx.principal, id, ctx.key, ctx.body)],
+  ['POST', /^\/v1\/sessions\/([^/]+)\/handover\/abort$/, (edge, ctx, id) =>
+    edge.cancelHandover(ctx.principal, id, ctx.key, ctx.body)],
+  ['POST', /^\/v1\/sessions\/([^/]+)\/choices$/, (edge, ctx, id) =>
+    edge.choose(ctx.principal, id, ctx.key, ctx.body)],
   ['POST', /^\/v1\/zones\/([^/]+)\/maintenance$/, (edge, ctx, id) => edge.maintenance(ctx.principal, id, ctx.key, ctx.body)],
   ['POST', /^\/v1\/zones\/([^/]+)\/holds\/([^/]+)\/ack$/, (edge, ctx, id, incident) =>
     edge.acknowledgeIncident(ctx.principal, id, incident, ctx.key, ctx.body)],

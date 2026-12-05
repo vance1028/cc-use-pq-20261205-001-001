@@ -10,11 +10,13 @@
       "freshMs": 2500,
       "startTimeoutMs": 4000,
       "stopTimeoutMs": 6000,
+      "handoverTimeoutMs": 5000,
       "retryMs": 250,
       "maxRunMs": 1800000,
       "requiresEmptyMaintenanceRelease": true,
       "devices": [
         { "id": "reef-panel", "role": "controller" },
+        { "id": "reef-spare", "role": "controller" },
         { "id": "reef-count", "role": "occupancy" },
         { "id": "reef-door", "role": "guard" }
       ]
@@ -26,11 +28,13 @@
       "freshMs": 1800,
       "startTimeoutMs": 3500,
       "stopTimeoutMs": 5000,
+      "handoverTimeoutMs": 4500,
       "retryMs": 300,
       "maxRunMs": 900000,
       "requiresEmptyMaintenanceRelease": false,
       "devices": [
         { "id": "village-panel", "role": "controller" },
+        { "id": "village-spare", "role": "controller" },
         { "id": "village-count", "role": "occupancy" },
         { "id": "village-door", "role": "guard" }
       ]

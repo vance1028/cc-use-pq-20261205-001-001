@@ -71,7 +71,10 @@ function prepare(db) {
 }
 
 function mediaState() {
-  return { mode: 'idle', commandId: null, runningUntil: null, ordinal: 0, lastCommand: null };
+  return {
+    mode: 'idle', commandId: null, runningUntil: null, ordinal: 0,
+    lastCommand: null, positionMs: 0, branch: null, prepared: null,
+  };
 }
 
 export class DeviceSpool {
@@ -142,8 +145,8 @@ export class DeviceSpool {
       if (discarded && !discardPending) {
         conflict('pending_frames', 'Confirm disposal of unflushed observations before rebinding', { discarded });
       }
-      if (tx.state.media?.mode === 'running') {
-        conflict('media_running', 'Let local playback stop before rebinding the controller');
+      if (tx.state.media && (tx.state.media.mode === 'running' || tx.state.media.mode === 'paused')) {
+        conflict('media_running', 'Let local playback stop or release before rebinding the controller');
       }
       tx.sql.reset.run();
       tx.state.binding = binding;

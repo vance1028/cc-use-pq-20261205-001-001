@@ -17,9 +17,12 @@ function running(h) {
 
 test('readiness separates missing sensors from unsafe values and enforces matching group size', t => {
   const h = rig(t);
-  assert.deepEqual(h.edge.zone(observer, 'reef').reasons, [
-    'controller_unpaired', 'occupancy_unpaired', 'guard_unpaired',
+  const initial = h.edge.zone(observer, 'reef');
+  assert.deepEqual(initial.reasons, [
+    'occupancy_unpaired', 'guard_unpaired', 'controller_reef-panel_unpaired',
   ]);
+  assert.deepEqual(initial.notices, ['controller_reef-spare_unpaired']);
+  assert.equal(initial.canOpen, false);
   h.fresh('reef', 5);
   const crowded = h.edge.zone(observer, 'reef');
   assert.deepEqual(crowded.reasons, ['over_capacity']);
@@ -130,7 +133,8 @@ test('stop timeout preserves uncertainty through restart and supervisor requires
   const cleared = h.edge.clearIncident(supervisor, 'reef', held.id, h.nextKey(), staffAction).value;
   assert.equal(cleared.cleared.actor, 'supervisor');
   assert.equal(h.edge.zone(observer, 'reef').incident, null);
-  assert.deepEqual(h.edge.zone(observer, 'reef').reasons, ['no_guests_present']);
+  assert.deepEqual(h.edge.zone(observer, 'reef').reasons.filter(reason => !reason.includes('spare')),
+    ['no_guests_present']);
 });
 
 test('maintenance interrupts a delivered start, preserves zone isolation and requires empty release', t => {

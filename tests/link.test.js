@@ -129,7 +129,8 @@ test('event pagination has a stable exclusive cursor within authorization scope'
   h.fresh('village', 3);
   h.frame('reef-count', { count: 3 });
   const second = await call(`/v1/events?zone=reef&limit=10&after=${after}`);
-  assert.equal(second.data.events.length, 4);
+  // 备机现在也参与开场证据，reef 舱多出备机的配对与空闲样本事件。
+  assert.equal(second.data.events.length, 6);
   assert.ok(second.data.events.every(event => event.id > after && event.data.zone === 'reef'));
   assert.equal(second.data.events.at(-1).data.data.count, 3);
   assert.equal(second.data.hasMore, false);
